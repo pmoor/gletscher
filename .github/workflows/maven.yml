@@ -24,7 +24,7 @@ jobs:
           gh extension install github/gh-actions-lock --pin v0.4.1
           gh actions-lock --verify
       - name: Set up JDK 27
-        uses: actions/setup-java@v6.2.0
+        uses: actions/setup-java@v6.3.0
         with:
           java-version: '27'
           distribution: 'zulu'
