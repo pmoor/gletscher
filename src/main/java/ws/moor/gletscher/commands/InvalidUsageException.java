@@ -17,8 +17,6 @@
 package ws.moor.gletscher.commands;
 
 class InvalidUsageException extends Exception {
-  private static final long serialVersionUID = 8946953028986605714L;
-
   private final transient AbstractCommand command;
 
   InvalidUsageException(AbstractCommand command, String format, Object... args) {
