@@ -28,15 +28,21 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class FileSystemReader {
+
+  public static class RootDirectoryException extends RuntimeException {
+    public RootDirectoryException(Path directory, Throwable cause) {
+      super("Cannot list root directory " + directory, cause);
+    }
+  }
 
   public interface Visitor<T> {
     T visit(Path directory, List<Entry> entries, Recursor<T> recursor);
@@ -83,34 +89,55 @@ public class FileSystemReader {
           @Override
           public T recurse(Path directory) {
             List<Entry> entries = new ArrayList<>();
+            boolean isRootDirectory =
+                roots.contains(directory)
+                    || paths.contains(directory)
+                    || pathToRoots.containsKey(directory);
 
             try {
               if (pathToRoots.containsKey(directory)) {
                 // artificial directory, use only contents from in here
-                entries.addAll(
-                    pathToRoots
-                        .get(directory)
-                        .stream()
-                        .map(this::createDirEntry)
-                        .collect(Collectors.toList()));
+                for (Path child : pathToRoots.get(directory)) {
+                  entries.add(createDirEntry(child));
+                }
               } else {
                 if (Files.isReadable(directory)) {
                   try (Stream<Path> stream = Files.list(directory)) {
-                    entries.addAll(stream.map(this::createDirEntry).collect(Collectors.toList()));
+                    for (Iterator<Path> it = stream.iterator(); it.hasNext(); ) {
+                      Path child = it.next();
+                      try {
+                        entries.add(createDirEntry(child));
+                      } catch (IOException | RuntimeException e) {
+                        obsever.directoryListingError(directory, e);
+                        if (paths.contains(child)) {
+                          throw new RootDirectoryException(directory, e);
+                        }
+                      }
+                    }
                   }
                 } else {
                   obsever.unreadableDirectory(directory);
+                  if (isRootDirectory) {
+                    throw new RootDirectoryException(
+                        directory, new IOException("Directory is not readable: " + directory));
+                  }
                 }
               }
+            } catch (RootDirectoryException e) {
+              throw e;
             } catch (IOException | RuntimeException e) {
               obsever.directoryListingError(directory, e);
+              if (isRootDirectory) {
+                throw new RootDirectoryException(directory, e);
+              }
             }
             Collections.sort(entries);
             return visitor.visit(directory, entries, this);
           }
 
-          private Entry createDirEntry(Path child) {
-            BasicFileAttributes attributes = readAttributes(child);
+          private Entry createDirEntry(Path child) throws IOException {
+            BasicFileAttributes attributes =
+                Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             return new Entry(child, attributes);
           }
         };
@@ -120,14 +147,6 @@ public class FileSystemReader {
       result.put(root, recursor.recurse(root));
     }
     return result;
-  }
-
-  private BasicFileAttributes readAttributes(Path child) {
-    try {
-      return Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-    } catch (IOException e) {
-      throw new IllegalStateException(e);
-    }
   }
 
   private void removeRecursively(Multimap<Path, Path> map, Set<Path> keysToRemove) {
