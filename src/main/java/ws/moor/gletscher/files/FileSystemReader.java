@@ -39,8 +39,6 @@ import java.util.stream.Stream;
 public class FileSystemReader {
 
   public static class RootDirectoryException extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-
     public RootDirectoryException(Path directory, Throwable cause) {
       super("Cannot list root directory " + directory, cause);
     }
