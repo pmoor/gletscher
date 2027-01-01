@@ -105,7 +105,12 @@ class BackupCommand extends AbstractCommand {
             observer,
             context.getClock(),
             context);
-    Map<Path, PersistedBlock> roots = getUnchecked(fileSystemReader.start(backUpper));
+    Map<Path, PersistedBlock> roots;
+    try {
+      roots = getUnchecked(fileSystemReader.start(backUpper));
+    } catch (FileSystemReader.RootDirectoryException e) {
+      return -1;
+    }
 
     Instant endTime = context.getClock().instant();
     Catalog catalog = Catalog.fromNewBackup(startTime, endTime, roots, latestCatalog.orElse(null));

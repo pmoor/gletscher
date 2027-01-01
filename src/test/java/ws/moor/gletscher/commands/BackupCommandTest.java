@@ -32,12 +32,15 @@ import ws.moor.gletscher.commands.testing.TestCommandContext;
 import ws.moor.gletscher.testing.FileSystemTestRule;
 
 import java.nio.file.FileSystem;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import ws.moor.gletscher.testing.InterceptingFileSystem;
 
 import static com.google.common.truth.Truth.assertThat;
 
@@ -220,5 +223,41 @@ public class BackupCommandTest {
     new GletscherMain(secondBackup).run("backup", "-c", "/cached-config.yaml");
     assertThat(secondBackup.status).isEqualTo(0);
     assertThat(listCalls.get()).isEqualTo(callsBeforeSecondBackup + 1);
+  }
+
+  @Test
+  public void testMissingIncludeRootAbortsWithoutCommittingCatalog() throws Exception {
+    unix.writeFile(
+        "/config.properties",
+        """
+        version: 1
+        max_split_size: 65536
+        disable_cache: true
+        include:
+          - /Volumes/Internal
+          - /Volumes/External
+        """);
+    unix.createDirectories("/Volumes/Internal");
+    unix.createDirectories("/Volumes/External");
+    unix.writeFile("/Volumes/Internal/keep.txt", "Hello World");
+
+    InterceptingFileSystem fs = new InterceptingFileSystem(unix.getFileSystem());
+    fs.setBeforeReadAttributes(
+        (path, options) -> {
+          if (path.toString().equals("/Volumes/External")
+              && options.length > 0
+              && options[0] == LinkOption.NOFOLLOW_LINKS) {
+            Files.deleteIfExists(path);
+          }
+        });
+
+    TestCommandContext context = new TestCommandContext(fs, inMemoryStorage);
+    new GletscherMain(context).run("backup", "-c", "/config.properties");
+
+    assertThat(context.status).isEqualTo(-1);
+    assertThat(context.stdErrString()).contains("error while reading directory /Volumes:");
+    assertThat(context.stdErrString()).contains("NoSuchFileException");
+    assertThat(context.stdErrString()).contains("/Volumes/External");
+    assertThat(inMemoryStorage.getFileNames(CloudFileStorage.ObjectType.METADATA)).isEmpty();
   }
 }
